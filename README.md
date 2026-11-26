@@ -84,18 +84,23 @@ its map figures read a plot-layout table that is not included.
    builds the gridded field of applied deep offsets and the number of contributing floats from
    the aligned monthly bins and the per-float offset table. It stops unless it reproduces the
    published `n_bbp` in every cell.
-2. [`GLOBESINK_data_export/cf_acdd_metadata/GLOBESINK_cf_acdd_metadata.py`](GLOBESINK_data_export/cf_acdd_metadata/GLOBESINK_cf_acdd_metadata.py)
-   upgrades the v1.0 files to v1.1: CF-1.8 and ACDD-1.3 metadata, the two documented corrections
+2. [`GLOBESINK_data_export/GLOBESINK_unaligned_bbr_bbs.m`](GLOBESINK_data_export/GLOBESINK_unaligned_bbr_bbs.m)
+   recomputes `bbr` and `bbs` with the per-float deep offsets removed, repeating the gridding,
+   smoothing, interpolation and refractory/labile partition of
+   `GLOBESINK_monthly_climatology_maps`. It runs the same steps with the offsets kept first, and
+   stops unless they reproduce the published `bbr` and `bbs` in every cell.
+3. [`GLOBESINK_data_export/cf_acdd_metadata/GLOBESINK_cf_acdd_metadata.py`](GLOBESINK_data_export/cf_acdd_metadata/GLOBESINK_cf_acdd_metadata.py)
+   upgrades the v1.0 files to v1.1: CF-1.8 and ACDD-1.3 metadata, the three documented corrections
    of erroneous values, and the added fields. It compares every value with v1.0 and stops on any
    difference other than the documented corrections. The v1.1 files were made with:
 
    ```bash
    python GLOBESINK_cf_acdd_metadata.py --src <v1.0 folder> --out <v1.1 folder> \
-       --compress --mask-nonfinite --mask-corrupt-bbx --mask-corrupt-temp --bbx-flux-term \
+       --compress --mask-nonfinite --mask-corrupt-bbx --mask-corrupt-temp \
        --deep-offset-field <GLOBESINK_deep_offset_field.mat> \
+       --unaligned-field <GLOBESINK_unaligned_bbr_bbs.mat> \
        --dataset-doi <v1.1 DOI> --code-version v1.1 --code-doi <code DOI> --paper-doi 10.5194/essd-2026-566
    ```
-
 `GLOBESINK_data_export/GLOBESINK_check_release_setup.m` checks the configuration, the bathymetry
 loader and the metadata step on a new machine; `GLOBESINK_apply_cf_acdd_metadata.m` runs the
 Python script from MATLAB.

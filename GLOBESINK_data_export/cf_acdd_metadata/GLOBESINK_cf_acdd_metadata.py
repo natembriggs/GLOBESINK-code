@@ -180,7 +180,8 @@ ACKNOWLEDGEMENT = (
 
 SUMMARY = (
     "Global gridded monthly climatology of size-fractionated particle optical backscattering, "
-    "particulate organic carbon (POC) concentration, sinking POC flux, area-weighted mean "
+    "particulate organic carbon (POC) concentration, sinking POC flux carried by particles "
+    "smaller than 800 micrometres, area-weighted mean "
     "particle diameter and particle number concentration in three size classes, derived from "
     "Biogeochemical-Argo float profiles collected between {coverage} by the "
     "'optical backscattering spikes' particle size fractionation method. Backscattering is "
@@ -391,7 +392,9 @@ FLUX_COMMENT = (
     "sinking POC flux in mass units; the equivalent molar quantity is "
     "sinking_mole_flux_of_particulate_organic_matter_expressed_as_carbon_in_sea_water, reached by "
     "dividing by 12011 mg mol-1 and by 86400 s d-1. Mass units are retained because every "
-    "sediment-trap and thorium-234 dataset this product is validated against uses them."
+    "sediment-trap and thorium-234 dataset this product is validated against uses them. "
+    "Only the flux carried by particles smaller than 800 micrometres is included: particles "
+    "larger than 800 micrometres (bbx) are not included in any flux variable."
 )
 POC_COMMENT = (
     "Particulate organic carbon concentration derived from particulate backscattering through an "
@@ -801,6 +804,7 @@ def upgrade(
     mask_nonfinite: bool,
     bbx_mask: np.ndarray | None = None,
     offset_field: Path | None = None,
+    unaligned_field: Path | None = None,
     bbx_flux_term: bool = False,
     temp_mask: np.ndarray | None = None,
 ) -> None:
@@ -1028,8 +1032,8 @@ def upgrade(
             "measurements in the cell, exactly as the cell means are. The offset was added to every "
             "backscattering measurement of a float before size fractionation, so it is carried by "
             "the baseline (bbr + bbs) and, through bbs, by POCs and flux_POCs; the spike fractions are "
-            "unaffected. Subtracting it from bbr + bbs approximates the unaligned baseline (only "
-            "approximately for bbr, which is estimated per water column from smoothed fields). "
+            "unaffected. bbr_unaligned and bbs_unaligned give bbr and bbs recomputed without the "
+            "offsets. "
             "Floats with no neighbour within the search radius were not aligned and count as zero "
             "offset; in the published v1.0 run these were 11 floats, 0.16 % of the measurements, "
             "present in 324 cells and the only floats in 109. Computed by "
@@ -1045,6 +1049,39 @@ def upgrade(
         fvar2.comment = "Counted over all years for the calendar month; fill where the cell holds no measurements."
         fvar2[...] = np.where(nfl > 0, nfl, -1).astype("i2")
         print(f"  bbp_deep_offset and n_floats added ({int(np.isfinite(mo).sum())} cells)")
+
+    if role == "raw" and unaligned_field is not None:
+        from scipy.io import loadmat
+
+        m = loadmat(unaligned_field)
+        comp = {"zlib": True, "complevel": 4, "shuffle": True} if compress else {}
+        for name, key, parent in (("bbr_unaligned", "bbr_unaligned", "bbr"), ("bbs_unaligned", "bbs_unaligned", "bbs")):
+            # MATLAB (depth, lat, lon, month) -> file (time, lon, lat, depth)
+            a = np.transpose(m[key], (3, 2, 1, 0)).astype("f4")
+            ref = out[parent]
+            ref_fill = getattr(ref, "_FillValue", None)
+            uvar = out.createVariable(name, "f4", ("time", "lon", "lat", "depth"),
+                                      fill_value=np.float32(-9999.0), **comp)
+            for att in ("units", "coverage_content_type", "coordinates", "cell_methods"):
+                if att in ref.ncattrs():
+                    setattr(uvar, att, getattr(ref, att))
+            uvar.long_name = f"{ref.long_name}, without the deep-alignment offsets"
+            uvar.comment = (
+                f"As {parent}, recomputed with the per-float deep-alignment offsets removed "
+                "(GLOBESINK_BBP700_deep_offsets.xlsx; see bbp_deep_offset), so that users can see the "
+                f"effect of the alignment on {parent}. The offsets were subtracted from each float's "
+                "monthly baseline and the gridding, smoothing, interpolation and refractory/labile "
+                "partition were repeated exactly as for the published product; the same steps with the "
+                f"offsets kept reproduce {parent} in every cell. Only {parent} is provided unaligned: POC, "
+                "flux and size are computed from the aligned values. Computed by "
+                "GLOBESINK_data_export/GLOBESINK_unaligned_bbr_bbs.m."
+            )
+            # same coverage as the aligned variable
+            ref.set_auto_mask(False)
+            r = np.asarray(ref[...])
+            missing = ~np.isfinite(r) | ((r == ref_fill) if ref_fill is not None else False) | ~np.isfinite(a)
+            uvar[...] = np.where(missing, np.float32(-9999.0), a)
+            print(f"  {name} added ({int((~missing).sum())} cells)")
 
     if role == "raw" and bbx_flux_term:
         up_new, change = bbx_flux_upper(src)
@@ -1364,6 +1401,11 @@ def main(argv: list[str] | None = None) -> int:
         help="output of GLOBESINK_deep_offset_field.m; adds bbp_deep_offset and n_floats to the raw file",
     )
     p.add_argument(
+        "--unaligned-field",
+        type=Path,
+        help="output of GLOBESINK_unaligned_bbr_bbs.m; adds bbr_unaligned and bbs_unaligned to the raw file",
+    )
+    p.add_argument(
         "--bbx-flux-term",
         action="store_true",
         help=f"fold an estimate of the >800 um flux into {BBX_UPPER_VAR} (raw file; changes those cells)",
@@ -1420,6 +1462,7 @@ def main(argv: list[str] | None = None) -> int:
                 mask_nonfinite=args.mask_nonfinite,
                 bbx_mask=masks[role] if masks else None,
                 offset_field=args.deep_offset_field,
+                unaligned_field=args.unaligned_field,
                 bbx_flux_term=args.bbx_flux_term,
                 temp_mask=temp_masks[role] if temp_masks else None,
             )
