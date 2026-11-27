@@ -1,0 +1,35 @@
+{
+  "upload_type": "software",
+  "title": "GLOBESINK: MATLAB processing code for the GLOBESINK BGC-Argo particle size and POC flux climatology",
+  "description": "MATLAB processing code that built versions 1.0 and 1.1 of the GLOBESINK dataset, a global monthly climatology of size-fractionated particle backscattering, particulate organic carbon, sinking POC flux and particle size from Biogeochemical-Argo floats, described in the ESSD data paper. See README.md for the build stages and the version 1.1 metadata step.",
+  "creators": [
+    {
+      "name": "Briggs, Nathan",
+      "orcid": "0000-0003-1549-1386",
+      "affiliation": "National Oceanography Centre, Southampton, UK"
+    }
+  ],
+  "license": "MIT",
+  "keywords": [
+    "Biogeochemical-Argo",
+    "optical backscattering",
+    "particulate organic carbon",
+    "POC flux",
+    "particle size",
+    "biological carbon pump"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "10.5194/essd-2026-566",
+      "relation": "isSupplementTo",
+      "scheme": "doi",
+      "resource_type": "publication-article"
+    },
+    {
+      "identifier": "10.5281/zenodo.19558503",
+      "relation": "isSupplementTo",
+      "scheme": "doi",
+      "resource_type": "dataset"
+    }
+  ]
+}
