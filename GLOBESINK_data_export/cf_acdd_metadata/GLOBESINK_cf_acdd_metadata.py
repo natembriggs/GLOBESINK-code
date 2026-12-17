@@ -256,7 +256,7 @@ UNITS_MAP = {
 # Typos in v1.0 long_name attributes (the MATLAB lookup spreadsheet is corrected to match).
 LONG_NAME_FIXES = {
     "bbr": "optical backscattering background attributed to refractory particles",
-    "mean_depth": "mean depth of measurements within depth bin",
+    "mean_depth": "mean depth of the backscattering measurements in the cell",
 }
 VARIABLE_SUMMARY_XLSX = "GLOBESINK_netcdf_variable_summary.xlsx"
 
@@ -329,6 +329,33 @@ QC_NOTE = (
     "below 500 m) and by spike and outlier tests; those thresholds apply to raw measurements, not to "
     "these gridded means, and are not valid ranges for them."
 )
+MEAN_DEPTH_COMMENT = {
+    "raw": (
+        "Mean depth of the backscattering measurements contributing to the cell, weighted as the "
+        "cell means are (by each float's number of measurements), so it shows where in the depth "
+        "bin the cell's values were measured; it can differ from the bin centre where sampling is "
+        "uneven within a bin (e.g. about 80 m shallower than the centre of the 1800-2100 m bin). "
+        "Empty in v1.0 (the depth was never binned); filled in v{version} by "
+        "GLOBESINK_data_export/GLOBESINK_mean_depth_field.m, which re-runs the per-profile binning "
+        "on the per-float files used for v1.0 and weights each float's monthly mean depth by its "
+        "published number of measurements. The rebuilt measurement counts match the published ones "
+        "in all but 268 of 702,318 float-month-depth bins (0.14 % of measurements, counts differing "
+        "by a median of 2 %); 12 bins could not be rebuilt, leaving 3 cells with measurements but "
+        "no mean depth (fill)."
+    ),
+    "interp": (
+        "Mean depth of the backscattering measurements in the cell, as in the raw climatology; "
+        "given only in cells with observations (cell_status 0), since smoothed and interpolated "
+        "values have no measurements of their own. Empty in v1.0; filled in v{version} by "
+        "GLOBESINK_data_export/GLOBESINK_mean_depth_field.m."
+    ),
+}
+SIZE_CAVEAT = (
+    " Indicative only: the size partition is not validated against independent particle "
+    "measurements. Known biases: backscattering sensor noise adds spurious 200-400 micrometre "
+    "spikes where large particles are scarce (more for some sensor models than others), and "
+    "overlapping particles are undercounted where they are dense; see the README."
+)
 NO_CF_BBP = (
     " No CF standard name exists for size-fractionated particulate backscattering: the CF name "
     "volume_backwards_scattering_coefficient_of_radiative_flux_in_sea_water denotes total "
@@ -349,8 +376,8 @@ COMMENTS = {
         "companion smoothed, interpolated climatology."
     ),
     "mean_depth": (
-        "All values are missing in v1.0 of this dataset: the field was written but never "
-        "populated. Retained for structural continuity with v1.0 and populated in a future version."
+        "All values are missing: the depth of the measurements was never binned, so the field was "
+        "written but not populated. Retained for structural continuity with v1.0."
     ),
     "bbx": (
         "Particulate backscattering at 700 nm attributed to particles larger than 800 micrometres "
@@ -359,12 +386,12 @@ COMMENTS = {
         "particle in this class, and where one is detected the cell value is inflated; treat "
         "cells with few measurements (see n_bbp) with caution. No CF standard name exists for "
         "size-fractionated particulate backscattering."
-    ) + QC_NOTE,
+    ) + SIZE_CAVEAT + QC_NOTE,
     "D_mean": (
         "Area-weighted mean equivalent spherical diameter of particles smaller than 800 micrometres. "
         "Includes detrital particles such as aggregates and faecal pellets, so it is not an index "
-        "of plankton size. Not independently validated."
-    ),
+        "of plankton size."
+    ) + SIZE_CAVEAT,
 }
 
 BASELINE_COMMENT = (
@@ -386,7 +413,7 @@ BBP_COMMENT = (
     "backscattering: the CF name volume_backwards_scattering_coefficient_of_radiative_flux_in_"
     "sea_water denotes total backscattering by sea water, not a particulate size fraction, so it "
     "is deliberately not used here."
-) + QC_NOTE
+) + SIZE_CAVEAT + QC_NOTE
 FLUX_COMMENT = (
     "Sinking flux of particulate organic carbon, in mass units. No CF standard name exists for "
     "sinking POC flux in mass units; the equivalent molar quantity is "
@@ -402,9 +429,8 @@ POC_COMMENT = (
 )
 COUNT_COMMENT = (
     "Number concentration of particles in this size class, derived from particulate backscattering. "
-    "No CF standard name exists for particle number concentration by size class. Not independently "
-    "validated."
-)
+    "No CF standard name exists for particle number concentration by size class."
+) + SIZE_CAVEAT
 PRECISION_COMMENT = (
     "Additive {bound} bound of the 95 % one-sided confidence interval on {parent}, from the random "
     "encounter of rare large particles (Poisson sampling). Add to {parent} to obtain the bound."
@@ -749,6 +775,21 @@ def _check_valid_range(name: str, data: np.ndarray, fill: float | None) -> tuple
     return low, high
 
 
+def load_mean_depth_field(path: Path) -> np.ndarray:
+    """mean_depth from GLOBESINK_mean_depth_field.m, in file order (time, lon, lat, depth).
+
+    The .mat is v7.3 (HDF5), which h5py reads with MATLAB's dimensions reversed: MATLAB
+    (depth, lat, lon, month) arrives as (month, lon, lat, depth), the file's order."""
+    import h5py
+
+    with h5py.File(path, "r") as f:
+        md = np.asarray(f["mean_depth"], dtype="f8")
+        ncells_diff = float(np.asarray(f["ncells_diff"]).squeeze())
+    if ncells_diff != 0:
+        raise SystemExit(f"{path.name}: n_bbp was not reproduced ({ncells_diff:g} cells differ); not used")
+    return md
+
+
 def compute_cell_status(raw: nc.Dataset, interp: nc.Dataset) -> np.ndarray:
     """Flag which cells of the interpolated product are observed, replaced or interpolated.
 
@@ -807,6 +848,7 @@ def upgrade(
     unaligned_field: Path | None = None,
     bbx_flux_term: bool = False,
     temp_mask: np.ndarray | None = None,
+    mean_depth_field: Path | None = None,
 ) -> None:
     """Write the v1.1 file for one v1.0 file."""
     upgraded = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -825,6 +867,13 @@ def upgrade(
             f"  cell_status: observed {counts[0]}, interpolated {counts[1]}, "
             f"below-min-n replaced {counts[2]}, no data {counts[-1]}"
         )
+
+    mean_depth = None
+    if mean_depth_field is not None:
+        mean_depth = load_mean_depth_field(mean_depth_field)
+        if role == "interp":
+            mean_depth = np.where(status == 0, mean_depth, np.nan)
+        print(f"  mean_depth filled in {int(np.isfinite(mean_depth).sum())} cells")
 
     out = nc.Dataset(out_path, "w", format="NETCDF4_CLASSIC")
     out.createDimension("time", 12)
@@ -869,6 +918,10 @@ def upgrade(
                     f"lon {float(src['lon'][ilon]):g}, lat {float(src['lat'][ilat]):g}, depth {float(src['depth'][iz]):g} m"
                 )
             data[temp_mask] = fill
+        if name == "mean_depth" and mean_depth is not None:
+            if fill is None or not np.all(np.asarray(data) == fill):
+                raise SystemExit("mean_depth: v1.0 holds values; refusing to overwrite them")
+            data = np.where(np.isfinite(mean_depth), mean_depth, fill)
         new[...] = np.asarray(data, dtype=dtype)
 
         for attr in var.ncattrs():
@@ -916,6 +969,8 @@ def upgrade(
                 + "). TEMP_ADJUSTED in the same cell is unaffected."
             )
             comment = f"{comment} {fixed}" if comment else fixed
+        if name == "mean_depth" and mean_depth is not None:
+            comment = MEAN_DEPTH_COMMENT[role].format(version=PRODUCT_VERSION)
         if var.ndim == 0:
             comment = f"{SCALAR_COMMENT} {comment}" if comment else SCALAR_COMMENT
         if comment:
@@ -936,7 +991,7 @@ def upgrade(
             new.ancillary_variables = linked + extra
         elif role == "interp" and var.ndim == 4 and name != "cell_status":
             new.ancillary_variables = "cell_status"
-        low, high = _check_valid_range(name, np.asarray(var[...], dtype="f8"), fill)
+        low, high = _check_valid_range(name, np.asarray(data, dtype="f8"), fill)
         if low is not None:
             new.valid_min = np.array(low, dtype=dtype)
         if high is not None:
@@ -1278,6 +1333,7 @@ def verify(
     bbx_mask: np.ndarray | None = None,
     bbx_flux_term: bool = False,
     temp_mask: np.ndarray | None = None,
+    mean_depth_filled: bool = False,
 ) -> bool:
     """Check every v1.0 value survives unchanged in v1.1. Returns True when they all do."""
     print(f"\nverifying {out_path.name} against {src_path.name}")
@@ -1324,6 +1380,14 @@ def verify(
             up_new, change = bbx_flux_upper(src)
             a = np.where(change, up_new.astype(a.dtype), a)  # the expected v1.1 value, recomputed from v1.0
             print(f"  {name}: {int(change.sum())} cells expected to carry the >800 um term")
+        if mean_depth_filled and name == "mean_depth":
+            fill = getattr(var, "_FillValue", None)
+            if fill is None or not np.all(a == fill):
+                print("  mean_depth: v1.0 was expected to be empty")
+                ok = False
+            n_filled = int((b != fill).sum()) if fill is not None else 0
+            print(f"  mean_depth: empty in v1.0, {n_filled} cells filled in v1.1")
+            continue
         same = np.array_equal(a, b, equal_nan=np.issubdtype(a.dtype, np.floating))
         if not same:
             diff = int((a != b).sum())
@@ -1415,6 +1479,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=f"replace unadjusted TEMP above {TEMP_LIMIT:g} degC with _FillValue (one raw cell in v1.0)",
     )
+    p.add_argument(
+        "--mean-depth-field",
+        type=Path,
+        help="output of GLOBESINK_mean_depth_field.m; fills mean_depth (empty in v1.0) in both files",
+    )
     p.add_argument("--allow-placeholders", action="store_true", help="write even with TBD metadata")
     args = p.parse_args(argv)
 
@@ -1465,6 +1534,7 @@ def main(argv: list[str] | None = None) -> int:
                 unaligned_field=args.unaligned_field,
                 bbx_flux_term=args.bbx_flux_term,
                 temp_mask=temp_masks[role] if temp_masks else None,
+                mean_depth_field=args.mean_depth_field,
             )
         if masks:
             write_corrupt_bbx_csv(args.out, args.src, masks)
@@ -1478,6 +1548,7 @@ def main(argv: list[str] | None = None) -> int:
                 bbx_mask=masks[role] if masks else None,
                 bbx_flux_term=args.bbx_flux_term,
                 temp_mask=temp_masks[role] if temp_masks else None,
+                mean_depth_filled=args.mean_depth_field is not None,
             )
             for fname, role in pairs
         ]
@@ -1486,6 +1557,8 @@ def main(argv: list[str] | None = None) -> int:
     note = f" apart from the masked {' and '.join(changed)} cells" if changed else ""
     if args.bbx_flux_term:
         note += f"{' and' if note else ' apart from'} the >800 um term in {BBX_UPPER_VAR}"
+    if args.mean_depth_field:
+        note += f"{' and' if note else ' apart from'} the filled mean_depth"
     ref = "the MATLAB export" if MODE == "export" else "v1.0"
     print(f"\nall values identical to {ref}{note}" if ok else "\nVERIFICATION FAILED")
     return 0 if ok else 1

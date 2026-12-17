@@ -89,7 +89,11 @@ its map figures read a plot-layout table that is not included.
    smoothing, interpolation and refractory/labile partition of
    `GLOBESINK_monthly_climatology_maps`. It runs the same steps with the offsets kept first, and
    stops unless they reproduce the published `bbr` and `bbs` in every cell.
-3. [`GLOBESINK_data_export/cf_acdd_metadata/GLOBESINK_cf_acdd_metadata.py`](GLOBESINK_data_export/cf_acdd_metadata/GLOBESINK_cf_acdd_metadata.py)
+3. [`GLOBESINK_data_export/GLOBESINK_mean_depth_field.m`](GLOBESINK_data_export/GLOBESINK_mean_depth_field.m)
+   computes `mean_depth`, the mean depth of the bbp measurements in each cell (empty in v1.0). It
+   re-runs the per-profile binning on the per-float files with the published settings, checks the
+   sample counts against the product's monthly bins, and grids the depths weighted by those counts.
+4. [`GLOBESINK_data_export/cf_acdd_metadata/GLOBESINK_cf_acdd_metadata.py`](GLOBESINK_data_export/cf_acdd_metadata/GLOBESINK_cf_acdd_metadata.py)
    upgrades the v1.0 files to v1.1: CF-1.8 and ACDD-1.3 metadata, the three documented corrections
    of erroneous values, and the added fields. It compares every value with v1.0 and stops on any
    difference other than the documented corrections. The v1.1 files were made with:
@@ -99,6 +103,7 @@ its map figures read a plot-layout table that is not included.
        --compress --mask-nonfinite --mask-corrupt-bbx --mask-corrupt-temp \
        --deep-offset-field <GLOBESINK_deep_offset_field.mat> \
        --unaligned-field <GLOBESINK_unaligned_bbr_bbs.mat> \
+       --mean-depth-field <GLOBESINK_mean_depth_field.mat> \
        --dataset-doi <v1.1 DOI> --code-version v1.1 --code-doi <code DOI> --paper-doi 10.5194/essd-2026-566
    ```
 `GLOBESINK_data_export/GLOBESINK_check_release_setup.m` checks the configuration, the bathymetry

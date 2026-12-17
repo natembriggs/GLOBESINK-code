@@ -133,7 +133,7 @@ for fix = 1:length(float_names)
                 'spikes_medium','spikes_big','baseline2','spikes2','spikes_small2',...
                 'spikes_medium2','spikes_noise2','spikes_big2','spikes2_n',...
                 'spikes_small2_n','spikes_medium2_n','spikes_big2_n','var','var_nobig',...
-                'PSD_slope'};
+                'PSD_slope','zfilt'};
             for vtix = 1:length(vtypes_to_initialize)
                 vtype = vtypes_to_initialize{vtix};
                 pc_bins.(float_name).(vtype).(vname) = nan(m,n);
@@ -246,6 +246,12 @@ for fix = 1:length(float_names)
                     pc_bins.(float_name).uncertainties.([fvname '_n']).(vname).lower.precision(:,pix) = nspikes_lower;
                 end
             end
+            % mean depth of the samples counted in nfilt (2026-12-10): for BBP700 this is the
+            % mean depth of the bbp measurements behind n_bbp, exported as mean_depth.
+            % total.depth is the mean over every sample level of the cast, bbp or not.
+            zf = thisz_filt; zf(isnan(filtvars.spikes_medium2)) = nan;
+            [~, pc_bins.(float_name).zfilt.(vname)(:,pix), ~, ~] = ...
+                binaverage_edges(thisz_filt,zf,zbin_edges);
             % [~, pc_bins.(float_name).std.(vname)(:,pix), pc_bins.(float_name).nfilt.(vname)(:,pix), ~] = ...
             %     binstd_edges(thisz_filt,filtvars.spikes_med,zbin_edges);
             % [~, pc_bins.(float_name).std_nobig.(vname)(:,pix), pc_bins.(float_name).nfilt.(vname)(:,pix), ~] = ...
